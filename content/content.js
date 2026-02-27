@@ -201,7 +201,10 @@
         throw new Error('Extractor not loaded');
       }
 
-      const article = XArticleExtractor.extractArticle();
+      const settings = await getSettings();
+      const article = XArticleExtractor.extractArticle({
+        includeImages: settings.includeImages
+      });
       console.log('[X-Export] Extracted:', article.title, '- Content length:', article.content.text.length);
 
       if (!article.content.text && !article.content.html) {
@@ -211,7 +214,7 @@
 
       // Handle copy to clipboard locally
       if (format === 'copy') {
-        await copyToClipboard(article);
+        await copyToClipboard(article, settings);
         return;
       }
 
@@ -250,9 +253,9 @@
   /**
    * Copy article as markdown to clipboard
    */
-  async function copyToClipboard(article) {
+  async function copyToClipboard(article, settings = {}) {
     try {
-      const markdown = generateMarkdown(article);
+      const markdown = generateMarkdown(article, settings);
 
       // Try modern clipboard API first
       if (navigator.clipboard && document.hasFocus()) {
@@ -279,24 +282,28 @@
   /**
    * Generate markdown from article
    */
-  function generateMarkdown(article) {
+  function generateMarkdown(article, settings = {}) {
+    const includeImages = settings.includeImages !== false;
+    const includeFrontmatter = settings.includeFrontmatter !== false;
     let md = '';
 
     // Frontmatter
-    md += '---\n';
-    md += 'title: "' + (article.title || '').replace(/"/g, '\\"') + '"\n';
-    md += 'author: ' + article.author.name + '\n';
-    md += 'handle: ' + article.author.handle + '\n';
-    md += 'date: ' + article.date + '\n';
-    md += 'url: ' + article.url + '\n';
-    if (article.metrics) {
-      md += 'metrics:\n';
-      if (article.metrics.views) md += '  views: ' + article.metrics.views + '\n';
-      if (article.metrics.likes) md += '  likes: ' + article.metrics.likes + '\n';
-      if (article.metrics.reposts) md += '  reposts: ' + article.metrics.reposts + '\n';
-      if (article.metrics.replies) md += '  replies: ' + article.metrics.replies + '\n';
+    if (includeFrontmatter) {
+      md += '---\n';
+      md += 'title: "' + (article.title || '').replace(/"/g, '\\"') + '"\n';
+      md += 'author: ' + article.author.name + '\n';
+      md += 'handle: ' + article.author.handle + '\n';
+      md += 'date: ' + article.date + '\n';
+      md += 'url: ' + article.url + '\n';
+      if (article.metrics) {
+        md += 'metrics:\n';
+        if (article.metrics.views) md += '  views: ' + article.metrics.views + '\n';
+        if (article.metrics.likes) md += '  likes: ' + article.metrics.likes + '\n';
+        if (article.metrics.reposts) md += '  reposts: ' + article.metrics.reposts + '\n';
+        if (article.metrics.replies) md += '  replies: ' + article.metrics.replies + '\n';
+      }
+      md += '---\n\n';
     }
-    md += '---\n\n';
 
     // Content
     md += '# ' + article.title + '\n\n';
@@ -304,10 +311,10 @@
     md += '**Date:** ' + new Date(article.date).toLocaleDateString() + '  \n';
     md += '**URL:** ' + article.url + '\n\n';
     md += '---\n\n';
-    md += article.content.text + '\n\n';
+    md += htmlToMarkdown(article.content.html || article.content.text || '') + '\n\n';
 
     // Images
-    if (article.images && article.images.length > 0) {
+    if (includeImages && article.images && article.images.length > 0) {
       md += '## Images\n\n';
       article.images.forEach((img, i) => {
         md += '![' + (img.alt || 'Image ' + (i + 1)) + '](' + img.src + ')\n\n';
@@ -324,6 +331,47 @@
     }
 
     return md;
+  }
+
+  /**
+   * Convert extracted HTML to Markdown while preserving heading hierarchy.
+   */
+  function htmlToMarkdown(content) {
+    if (!content) return '';
+
+    const source = String(content);
+    if (!/<[a-z][\s\S]*>/i.test(source)) {
+      return source.trim();
+    }
+
+    return source
+      .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n# $1\n\n')
+      .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n## $1\n\n')
+      .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '\n### $1\n\n')
+      .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, '\n#### $1\n\n')
+      .replace(/<h5[^>]*>([\s\S]*?)<\/h5>/gi, '\n##### $1\n\n')
+      .replace(/<h6[^>]*>([\s\S]*?)<\/h6>/gi, '\n###### $1\n\n')
+      .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, '\n> $1\n\n')
+      .replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, '\n```\n$1\n```\n\n')
+      .replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`')
+      .replace(/<strong[^>]*>([\s\S]*?)<\/strong>/gi, '**$1**')
+      .replace(/<b[^>]*>([\s\S]*?)<\/b>/gi, '**$1**')
+      .replace(/<em[^>]*>([\s\S]*?)<\/em>/gi, '*$1*')
+      .replace(/<i[^>]*>([\s\S]*?)<\/i>/gi, '*$1*')
+      .replace(/<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)')
+      .replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, '$1\n\n')
+      .replace(/<div[^>]*>([\s\S]*?)<\/div>/gi, '$1\n\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<hr\s*\/?>/gi, '\n---\n\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 
   /**
@@ -458,7 +506,7 @@
             sendResponse({ success: false, error: 'Extractor not loaded' });
             break;
           }
-          const article = XArticleExtractor.extractArticle();
+          const article = XArticleExtractor.extractArticle(message.options || {});
           sendResponse({ success: true, article: article });
         } catch (error) {
           sendResponse({ success: false, error: error.message });
@@ -467,7 +515,7 @@
 
       case 'exportDirect':
         // Handle PDF and copy directly in content script
-        handleExportDirect(message.format)
+        handleExportDirect(message.format, message.options || {})
           .then(result => sendResponse(result))
           .catch(error => sendResponse({ success: false, error: error.message }));
         return true; // Keep channel open for async response
@@ -482,20 +530,24 @@
   /**
    * Handle direct export (PDF/copy) from popup
    */
-  async function handleExportDirect(format) {
+  async function handleExportDirect(format, options = {}) {
     try {
       if (!XArticleExtractor) {
         throw new Error('Extractor not loaded');
       }
 
-      const article = XArticleExtractor.extractArticle();
+      const settings = await getSettings();
+      const mergedOptions = Object.assign({}, settings, options);
+      const article = XArticleExtractor.extractArticle({
+        includeImages: mergedOptions.includeImages
+      });
 
       if (!article.content.text && !article.content.html) {
         throw new Error('Could not extract content');
       }
 
       if (format === 'copy') {
-        await copyToClipboard(article);
+        await copyToClipboard(article, mergedOptions);
         return { success: true };
       }
 
@@ -529,6 +581,14 @@
       notification.classList.add('fade-out');
       setTimeout(() => notification.remove(), 300);
     }, 3000);
+  }
+
+  async function getSettings() {
+    return new Promise(resolve => {
+      chrome.runtime.sendMessage({ action: 'getSettings' }, (response) => {
+        resolve(response || {});
+      });
+    });
   }
 
   // Initialize

@@ -280,8 +280,12 @@ function generatePDFHTML(article, settings) {
   html += '<div class="article-url">' + article.url + '</div>\n';
   html += '</div>\n';
 
+  const contentHtml = settings.includeImages === false
+    ? (article.content.html || '').replace(/<img[^>]*>/gi, '')
+    : article.content.html;
+
   html += '<div class="content">\n';
-  html += article.content.html || escapeHtml(article.content.text);
+  html += contentHtml || escapeHtml(article.content.text);
   html += '\n</div>\n';
 
   if (settings.includeMetrics && article.metrics) {
@@ -353,13 +357,20 @@ async function saveSettings(settings) {
 // ============================================
 
 function generateFilename(title, extension) {
-  let filename = (title || 'x_article')
-    .replace(/[<>:"/\\|?*]/g, '')
-    .replace(/\s+/g, '_')
-    .toLowerCase()
+  const ext = extension || 'txt';
+  const rawTitle = String(title || '').trim();
+  let filename = rawTitle
+    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
     .substring(0, 80);
 
-  return 'x_articles/' + filename + '.' + extension;
+  filename = filename.replace(/[. ]+$/g, '');
+  if (!filename) {
+    filename = 'x_article_' + Date.now();
+  }
+
+  return filename + '.' + ext;
 }
 
 function escapeHtml(text) {
